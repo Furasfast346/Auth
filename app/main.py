@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from app.routers import auth, users, admin, products
 from app.database import init_db
@@ -5,7 +7,13 @@ import uvicorn
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-app = FastAPI(title="Auth System")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await init_db()
+    yield
+
+
+app = FastAPI(title="Auth System", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -14,11 +22,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.on_event('startup')
-async def on_startup():
-    await init_db()
 
 
 app.include_router(auth.router, prefix="/auth", tags=["auth"])

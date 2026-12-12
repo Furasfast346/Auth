@@ -172,3 +172,16 @@ async def test_get_admin_users_forbidden_for_user():
         token = await get_token(ac, "regular@example.com", "secret123")
         response = await ac.get("/admin/users", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 403
+
+@pytest.mark.asyncio
+async def test_token_survives_change_of_contact_email():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+        registered = await client.post("/auth/register", json={
+            "email": "old-contact@example.com", "password": "secret123", "password_confirmation": "secret123",
+            "first_name": "Test", "last_name": "User", "patronymic": None,
+        })
+        headers = {"Authorization": "Bearer " + registered.json()["access_token"]}
+        updated = await client.put("/users/me", headers=headers, json={"email": "new-contact@example.com"})
+        assert updated.status_code == 200
+        profile = await client.get("/users/me", headers=headers)
+        assert profile.json()["email"] == "new-contact@example.com"

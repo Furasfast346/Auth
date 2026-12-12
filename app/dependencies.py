@@ -22,15 +22,12 @@ security = HTTPBearer()
 async def get_current_user(session: SessionDep, credentials: HTTPAuthorizationCredentials = Depends(security)) -> User:
     token = credentials.credentials
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        email = payload.get("email")
-        if not email:
-            raise HTTPException(401, "Invalid token")
-    except jwt.PyJWTError:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM], options={"require": ["exp", "sub"]})
+        user_id = int(payload["sub"])
+    except (jwt.PyJWTError, TypeError, ValueError):
         raise HTTPException(401, "Invalid token")
 
-    result = await session.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
+    user = await session.get(User, user_id)
 
     if not user or not user.is_active:
         raise HTTPException(401, "User not found or inactive")

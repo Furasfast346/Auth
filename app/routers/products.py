@@ -8,12 +8,14 @@ from sqlalchemy import select
 router = APIRouter()
 
 
+@router.get('/', include_in_schema=False)
 @router.get('')
 async def get_products(session: SessionDep, current_user: User = Depends(require_permission('products:read'))):
     result = await session.execute(select(Product))
     return result.scalars().all()
 
 
+@router.post('/', include_in_schema=False)
 @router.post('')
 async def create_product(data: ProductCreate, session: SessionDep,
                          current_user: User = Depends(require_permission('products:write'))):

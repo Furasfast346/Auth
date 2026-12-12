@@ -1,12 +1,14 @@
-from pydantic_settings import BaseSettings
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
-    SECRET_KEY: str
-    ALGORITHM: str
-    ACCESS_TOKEN_EXPIRE_MINUTES: int
-    DATABASE_URL: str
+    model_config = SettingsConfigDict(env_file="app/.env", extra="ignore")
 
-    class Config:
-        env_file = "app/.env"
+    SECRET_KEY: str = Field(min_length=32)
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, gt=0)
+    DATABASE_URL: str = "sqlite+aiosqlite:///mybase.db"
+
 
 settings = Settings()

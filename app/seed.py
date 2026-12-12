@@ -1,88 +1,51 @@
 import asyncio
-from sqlalchemy import select, delete
-from app.database import async_session
-from app.models import User, Role, Permission, UserRole, RolePermission, Product
+import os
+
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from app.database import async_session, init_db
+from app.models import Permission, Product, Role, User
 from app.routers.auth import pwd_context
 
-async def seed_database():
-    async with async_session() as session:
-        await session.execute(delete(UserRole))
-        await session.execute(delete(RolePermission))
-        await session.execute(delete(User))
-        await session.execute(delete(Role))
-        await session.execute(delete(Permission))
-        await session.execute(delete(Product))
-        await session.commit()
-        print("Старые данные удалены.")
 
-        # 2. Роли
-        roles_data = ["admin", "manager", "user"]
-        roles = {}
-        for role_name in roles_data:
-            role = Role(name=role_name)
-            session.add(role)
-            roles[role_name] = role
-        await session.flush()
-        print("Роли добавлены.")
+ROLE_PERMISSIONS = {
+    "admin": ("users:read", "users:write", "products:read", "products:write", "products:delete"),
+    "manager": ("products:read", "products:write", "products:delete"),
+    "user": ("products:read",),
+}
 
-        # 3. Разрешения
-        permissions_data = [
-            "users:read", "users:write",
-            "products:read", "products:write", "products:delete"
-        ]
-        perms = {}
-        for perm_name in permissions_data:
-            perm = Permission(name=perm_name)
-            session.add(perm)
-            perms[perm_name] = perm
-        await session.flush()
-        print("Разрешения добавлены.")
 
-        admin_role = roles["admin"]
-        for perm in perms.values():
-            session.add(RolePermission(role_id=admin_role.id, permission_id=perm.id))
+async def seed_database(admin_password: str | None = None):
+    await init_db()
+    async with async_session.begin() as session:
+        permissions = {p.name: p for p in await session.scalars(select(Permission))}
+        roles = {r.name: r for r in await session.scalars(select(Role))}
+        for name, grants in ROLE_PERMISSIONS.items():
+            if name in roles:
+                continue
+            for grant in grants:
+                if grant not in permissions:
+                    permissions[grant] = Permission(name=grant)
+            roles[name] = Role(name=name, permissions=[permissions[grant] for grant in grants])
+            session.add(roles[name])
 
-        manager_role = roles["manager"]
-        for pname in ["products:read", "products:write", "products:delete"]:
-            session.add(RolePermission(role_id=manager_role.id, permission_id=perms[pname].id))
-
-        user_role = roles["user"]
-        session.add(RolePermission(role_id=user_role.id, permission_id=perms["products:read"].id))
-        print("Связи ролей и разрешений добавлены.")
-
-        existing_admin = await session.execute(select(User).where(User.email == "admin@example.com"))
-        if not existing_admin.scalar_one_or_none():
-            admin_user = User(
-                email="admin@example.com",
-                password_hash=pwd_context.hash("admin123"),
-                first_name="Admin",
-                last_name="Adminov",
-                patronymic=None,
-                is_active=True
+        if admin_password:
+            email = "admin@example.com"
+            admin = await session.scalar(
+                select(User).where(User.email == email).options(selectinload(User.roles))
             )
-            session.add(admin_user)
-            await session.flush()
-            session.add(UserRole(user_id=admin_user.id, role_id=admin_role.id))
-            print("Тестовый админ создан.")
-        else:
-            print("Тестовый админ уже существует.")
+            if admin is None:
+                session.add(User(email=email, first_name="Admin", last_name="Demo",
+                                 password_hash=pwd_context.hash(admin_password), roles=[roles["admin"]]))
+            elif roles["admin"] not in admin.roles:
+                raise ValueError(f"{email} уже принадлежит обычному пользователю")
 
-        products_data = [
-            {"name": "Ноутбук", "price": 1200, "in_stock": True},
-            {"name": "Мышь", "price": 25, "in_stock": True},
-            {"name": "Клавиатура", "price": 80, "in_stock": False},
-        ]
-        for p in products_data:
-            existing = await session.execute(select(Product).where(Product.name == p["name"]))
-            if not existing.scalar_one_or_none():
-                session.add(Product(**p))
-        await session.commit()
-        print("Товары добавлены.")
+        names = set(await session.scalars(select(Product.name)))
+        for name, price, in_stock in [("Ноутбук", 1200, True), ("Мышь", 25, True), ("Клавиатура", 80, False)]:
+            if name not in names:
+                session.add(Product(name=name, price=price, in_stock=in_stock))
 
-        print("\n✅ База данных успешно заполнена!")
-
-async def main():
-    await seed_database()
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(seed_database(os.getenv("DEMO_ADMIN_PASSWORD")))
