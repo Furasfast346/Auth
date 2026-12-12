@@ -1,8 +1,10 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, HTTPException
 from sqlalchemy.orm import selectinload
 from app.schemas import UserRegister, UserLogin
 from app.dependencies import SessionDep
-from app.models import User, UserRole
+from app.models import Role, User, UserRole
 from passlib.context import CryptContext
 from app.config import settings
 import jwt
@@ -11,6 +13,12 @@ from sqlalchemy import select
 
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+
+def access_token(email: str, role: str) -> str:
+    expires = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    return jwt.encode({"email": email, "role": role, "exp": expires},
+                      settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
 @router.post('/register')
@@ -31,12 +39,12 @@ async def register(data: UserRegister, session: SessionDep):
                     is_active=True, password_hash=password)
     session.add(new_user)
     await session.flush()
-    session.add(UserRole(user_id=new_user.id, role_id=3))  # 3 — ID роли "user"
+    role = await session.scalar(select(Role).where(Role.name == "user"))
+    if role is None:
+        raise HTTPException(503, "Default role is missing. Run app.seed first.")
+    session.add(UserRole(user_id=new_user.id, role_id=role.id))
     await session.commit()
-
-    encoded = jwt.encode({'email': data.email, 'role': 'user'}, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
-    print(encoded)
-    return {'access_token': encoded}
+    return {"access_token": access_token(new_user.email, role.name)}
 
 
 @router.post('/login')
@@ -56,9 +64,9 @@ async def login(data: UserLogin, session: SessionDep):
 
     role_name = user.roles[0].name if user.roles else "user"
 
-    encoded = jwt.encode(
-        {'email': user.email, 'role': role_name}, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
-    return {'access_token': encoded}
+    if not user.is_active:
+        raise HTTPException(401, "Account is inactive")
+    return {"access_token": access_token(user.email, role_name)}
 
 
 @router.post('/logout')

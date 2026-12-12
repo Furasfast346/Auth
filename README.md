@@ -1,131 +1,31 @@
-# Auth System — система аутентификации и авторизации
+# Auth
 
-Бэкенд на **FastAPI** с JWT-аутентификацией, ролевой моделью доступа (RBAC), админ-панелью и полным CRUD для пользователей, товаров и ролей.
+Учебный сервис на FastAPI. Роли и разрешения хранятся в SQLite. Обычный пользователь может читать каталог, менеджер — менять товары, администратор — назначать роли. Изменение прав применяется уже к следующему запросу.
 
-## Стек технологий
+## Запуск
 
-- **FastAPI** — веб-фреймворк
-- **SQLAlchemy 2.0** — асинхронная ORM
-- **SQLite** — база данных
-- **JWT (PyJWT)** — токены доступа
-- **bcrypt** — хэширование паролей
-- **Pytest** — тестирование
-- **Docker** — контейнеризация
-- **HTML/CSS/JS** — фронтенд (демонстрация)
-
-## Установка и запуск
-
-### Локальный запуск
+Из корня репозитория, в виртуальном окружении Python 3.12:
 
 ```bash
-# Клонировать репозиторий
-git clone https://github.com/Furasfast346/Auth.git
-cd Auth
-
-# Создать виртуальное окружение
-python -m venv venv
-source venv/bin/activate  # или venv\Scripts\activate на Windows
-
-# Установить зависимости
-pip install -r requirements.txt
-
-# Запустить сервер
-python -m app.main
+python -m pip install -r requirements.txt
+python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48))" > app/.env
+python -m app.seed
+python -m uvicorn app.main:app --reload
 ```
 
-### Запуск через Докер
-```
-docker build -t auth-system .
-docker run -p 8000:8000 auth-system
-```
+Открой [интерфейс](http://localhost:8000/) или [Swagger](http://localhost:8000/docs). Команда `app.seed` создаёт роли и примеры товаров. Её можно запускать повторно. Для создания демонстрационного администратора перед первым запуском seed задай `DEMO_ADMIN_PASSWORD` в окружении. Логин — `admin@example.com`.
 
-## Основные возможности
-- Регистрация и логин с выдачей JWT-токена
-- Мягкое удаление аккаунта (is_active = False)
-- Ролевая модель доступа (RBAC)
-- Административная панель:
-- Управление пользователями (активация, блокировка, назначение ролей)
-- Управление ролями (создание, редактирование, удаление)
-- Управление разрешениями (создание, удаление)
-- Назначение разрешений ролям
-- CRUD для товаров с проверкой прав
-- Автоматическая документация Swagger
+Обычный срок жизни JWT — 30 минут. Его можно поменять через `ACCESS_TOKEN_EXPIRE_MINUTES`. Путь подключения к базе задаёт `DATABASE_URL`.
 
-## Тесты
-```
-pytest tests/ -v
+## Docker
+
+```bash
+docker build -t auth-demo .
+docker volume create auth-data
+docker run --rm --env-file app/.env -e DATABASE_URL=sqlite+aiosqlite:////data/app.db -v auth-data:/data auth-demo python -m app.seed
+docker run --rm --env-file app/.env -e DATABASE_URL=sqlite+aiosqlite:////data/app.db -v auth-data:/data -p 8000:8000 auth-demo
 ```
 
+## Проверка
 
-## Система разграничения прав доступа (RBAC)
-
-###  Схема структуры управления доступом
-
-В системе реализована **ролевая модель доступа (RBAC)**. Права доступа назначаются не напрямую пользователям, а через роли. Это позволяет гибко управлять правами групп пользователей.
-
-###  Таблицы в базе данных
-
-| Таблица | Описание |
-|---------|----------|
-| `users` | Пользователи системы (email, пароль, ФИО, активен/заблокирован) |
-| `roles` | Роли (`admin`, `manager`, `user`) |
-| `permissions` | Разрешения (`users:read`, `products:write`, и т.д.) |
-| `user_roles` | Связь пользователей и ролей (многие ко многим) |
-| `role_permissions` | Связь ролей и разрешений (многие ко многим) |
-
-###  Тестовые данные
-
-При первом запуске база данных автоматически заполняется тестовыми данными:
-
-**Роли:**
-| id | name |
-|----|------|
-| 1 | admin |
-| 2 | manager |
-| 3 | user |
-
-**Разрешения:**
-| id | name |
-|----|------|
-| 1 | users:read |
-| 2 | users:write |
-| 3 | products:read |
-| 4 | products:write |
-| 5 | products:delete |
-
-**Связи ролей и разрешений:**
-
-| Роль | Разрешения |
-|------|------------|
-| **admin** | все разрешения (`users:read`, `users:write`, `products:read`, `products:write`, `products:delete`) |
-| **manager** | `products:read`, `products:write`, `products:delete` |
-| **user** | `products:read` |
-
-**Тестовый пользователь:**
-| Email | Пароль | Роль |
-|-------|--------|------|
-| admin@example.com | admin123 | admin |
-
-###  Как работает проверка доступа
-
-1. **Пользователь не авторизован** (нет JWT-токена или токен невалиден):
-   - Любой запрос к защищённому эндпоинту → **ошибка 401 Unauthorized**
-
-2. **Пользователь авторизован, но не имеет нужного разрешения:**
-   - Например, пользователь с ролью `user` пытается создать товар (`products:write`) → **ошибка 403 Forbidden**
-
-3. **Пользователь авторизован и имеет нужное разрешение:**
-   - Запрос обрабатывается, возвращается запрашиваемый ресурс
-
-### 💻 Реализация в коде
-
-Проверка прав выполняется через кастомную зависимость `require_permission`:
-
-```python
-@router.get("/products/")
-async def get_products(
-    session: SessionDep,
-    current_user: User = Depends(require_permission("products:read"))
-):
-    return await session.execute(select(Product)).scalars().all()
-```
+`python -m pytest` создаёт отдельную временную базу. Тесты проходят регистрацию, вход, работу с профилем и доступ к каталогу от разных ролей.

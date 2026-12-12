@@ -1,3 +1,8 @@
-.venv
-.idea
-#app/.env
+.venv/
+.idea/
+__pycache__/
+.pytest_cache/
+*.pyc
+app/.env
+*.db
+*.db-*
