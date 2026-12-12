@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException
+from starlette.concurrency import run_in_threadpool
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from app.schemas import UserRegister, UserLogin
 from app.dependencies import SessionDep
@@ -33,12 +35,16 @@ async def register(data: UserRegister, session: SessionDep):
             raise HTTPException(status_code=400, detail='User was deleted')
         raise HTTPException(status_code=400, detail='Email are already registered')
 
-    password = pwd_context.hash(data.password)
+    password = await run_in_threadpool(pwd_context.hash, data.password)
     new_user = User(first_name=data.first_name, last_name=data.last_name,
                     email=data.email, patronymic=data.patronymic,
                     is_active=True, password_hash=password)
     session.add(new_user)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(400, 'Email are already registered') from None
     role = await session.scalar(select(Role).where(Role.name == "user"))
     if role is None:
         raise HTTPException(503, "Default role is missing. Run app.seed first.")
@@ -59,7 +65,7 @@ async def login(data: UserLogin, session: SessionDep):
     if not user:
         raise HTTPException(status_code=400, detail="Email not found")
 
-    if not pwd_context.verify(data.password, user.password_hash):
+    if not await run_in_threadpool(pwd_context.verify, data.password, user.password_hash):
         raise HTTPException(status_code=400, detail="Wrong password")
 
     role_name = user.roles[0].name if user.roles else "user"
