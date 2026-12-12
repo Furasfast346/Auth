@@ -15,9 +15,9 @@ router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
-def access_token(email: str, role: str) -> str:
+def access_token(user: User, role: str) -> str:
     expires = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"email": email, "role": role, "exp": expires},
+    return jwt.encode({"sub": str(user.id), "email": user.email, "role": role, "exp": expires},
                       settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
@@ -44,7 +44,7 @@ async def register(data: UserRegister, session: SessionDep):
         raise HTTPException(503, "Default role is missing. Run app.seed first.")
     session.add(UserRole(user_id=new_user.id, role_id=role.id))
     await session.commit()
-    return {"access_token": access_token(new_user.email, role.name)}
+    return {"access_token": access_token(new_user, role.name)}
 
 
 @router.post('/login')
@@ -66,7 +66,7 @@ async def login(data: UserLogin, session: SessionDep):
 
     if not user.is_active:
         raise HTTPException(401, "Account is inactive")
-    return {"access_token": access_token(user.email, role_name)}
+    return {"access_token": access_token(user, role_name)}
 
 
 @router.post('/logout')
