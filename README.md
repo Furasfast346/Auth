@@ -1,42 +1,61 @@
-# Auth
+# Auth — Identity & Access Service
 
-Учебный сервис на FastAPI. Роли и разрешения хранятся в SQLite. Обычный пользователь может читать каталог, менеджер — менять товары, администратор — назначать роли. Изменение прав применяется уже к следующему запросу.
+[![CI](https://github.com/Furasfast346/Auth/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Furasfast346/Auth/actions/workflows/tests.yml)
 
-## Запуск
+An asynchronous authentication and role-based access control demo. Users sign in, manage their profile and access a small product catalog according to permissions stored in the database.
 
-Из корня репозитория, в виртуальном окружении Python 3.12:
+**Python · FastAPI · SQLAlchemy · JWT · SQLite · Docker**
+
+## Try it
 
 ```bash
-python -m pip install -r requirements.txt
+cp .env.example .env
+# Set SECRET_KEY (32+ characters) and DEMO_ADMIN_PASSWORD in .env
+docker compose up --build
+```
+
+Generate a random secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+Open [the demo](http://localhost:8000) or [Swagger](http://localhost:8000/docs). Seeding creates roles and example products. If a demo administrator password was configured before the first run, sign in as `admin@example.com`. Otherwise register a regular user.
+
+## Access model
+
+| Role | Example permissions |
+| --- | --- |
+| User | Read the product catalog |
+| Manager | Modify products |
+| Administrator | Assign roles and manage users |
+
+Permission changes take effect on subsequent requests. Logging out revokes the current Bearer token server-side without signing out other sessions. The database stores a SHA-256 digest of the revoked token, not its raw value; expired records are cleaned up on logout.
+
+```mermaid
+flowchart LR
+    C[Client] --> A[Authentication]
+    A --> T[JWT validation]
+    T --> V[Revocation check]
+    V --> R[Roles and permissions]
+    R --> P[Protected endpoint]
+```
+
+## Development
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48))" > app/.env
 python -m app.seed
 python -m uvicorn app.main:app --reload
 ```
 
-Открой [интерфейс](http://localhost:8000/) или [Swagger](http://localhost:8000/docs). Команда `app.seed` создаёт роли и примеры товаров. Её можно запускать повторно. Для создания демонстрационного администратора перед первым запуском seed задай `DEMO_ADMIN_PASSWORD` в окружении. Логин — `admin@example.com`.
-
-Обычный срок жизни JWT — 30 минут. Его можно поменять через `ACCESS_TOKEN_EXPIRE_MINUTES`. Путь подключения к базе задаёт `DATABASE_URL`.
-
-## Docker
+Set `DEMO_ADMIN_PASSWORD` before seeding if needed. The JWT lifetime defaults to 30 minutes; override it with `ACCESS_TOKEN_EXPIRE_MINUTES`. Configure storage with `DATABASE_URL`.
 
 ```bash
-docker build -t auth-demo .
-docker volume create auth-data
-docker run --rm --env-file app/.env -e DATABASE_URL=sqlite+aiosqlite:////data/app.db -v auth-data:/data auth-demo python -m app.seed
-docker run --rm --env-file app/.env -e DATABASE_URL=sqlite+aiosqlite:////data/app.db -v auth-data:/data -p 8000:8000 auth-demo
+python -m pytest -q
 ```
 
-## Проверка
+Tests cover registration, login, permissions and session revocation using a temporary database. CI also exercises login, profile and logout inside the built container.
 
-`python -m pytest` создаёт отдельную временную базу. Тесты проходят регистрацию, вход, работу с профилем и доступ к каталогу от разных ролей.
+## Trade-offs
 
-`POST /auth/logout` отзывает текущий Bearer-токен на сервере до истечения его срока жизни. Другие сессии того же пользователя остаются активными. В базе хранится SHA-256 отпечаток токена, а не сам токен; истёкшие записи удаляются при следующем выходе. Таблица создаётся при запуске или через `python -m app.seed`.
-
-Для публичного сервиса ещё понадобятся rate limiting, миграции схемы и безопасное хранение токенов на клиенте.
-
-
-### Быстрое демо через Compose
-
-Скопируй `.env.example` в `.env`, задай случайный SECRET_KEY (не менее 32 символов) и при необходимости DEMO_ADMIN_PASSWORD. Затем `docker compose up --build`. Открой http://localhost:8000 или /docs. Без пароля демо-администратор не создаётся. Health-check: /health.
-
-CI проверяет вход, профиль и серверный отзыв токена в отдельном контейнере.
+Local demo, not a hardened identity provider. Public deployment needs rate limits, database migrations and a secure browser token strategy. Keep local secrets out of version control.
