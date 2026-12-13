@@ -581,7 +581,22 @@
     document.getElementById('showRegisterBtn').onclick = () => { document.getElementById('registerForm').style.display = 'block'; document.getElementById('loginForm').style.display = 'none'; };
     document.getElementById('doLoginBtn').onclick = login;
     document.getElementById('doRegisterBtn').onclick = register;
-    document.getElementById('logoutBtn').onclick = logout;
+    document.getElementById('logoutBtn').onclick = async () => {
+        if (!token) return logout();
+        try {
+            const response = await fetch('/auth/logout', {
+                method: 'POST',
+                headers: {Authorization: 'Bearer ' + token}
+            });
+            if (!response.ok && response.status !== 401) {
+                alert('Не удалось завершить сессию. Повторите попытку.');
+                return;
+            }
+            logout();
+        } catch {
+            alert('Не удалось связаться с сервером. Повторите попытку.');
+        }
+    };
     document.getElementById('updateProfileBtn').onclick = updateProfile;
     document.getElementById('deleteProfileBtn').onclick = deleteAccount;
     document.getElementById('createProductBtn').onclick = createProduct;
