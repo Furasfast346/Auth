@@ -1,3 +1,4 @@
+from hashlib import sha256
 from typing import Annotated
 
 from fastapi import Depends, HTTPException
@@ -6,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.database import async_session
-from app.models import User, Role
+from app.models import User, Role, RevokedToken
 from app.config import settings
 import jwt
 
@@ -19,6 +20,10 @@ SessionDep = Annotated[AsyncSession, Depends(get_session)]
 security = HTTPBearer()
 
 
+def token_digest(token: str) -> str:
+    return sha256(token.encode()).hexdigest()
+
+
 async def get_current_user(session: SessionDep, credentials: HTTPAuthorizationCredentials = Depends(security)) -> User:
     token = credentials.credentials
     try:
@@ -26,6 +31,9 @@ async def get_current_user(session: SessionDep, credentials: HTTPAuthorizationCr
         user_id = int(payload["sub"])
     except (jwt.PyJWTError, TypeError, ValueError):
         raise HTTPException(401, "Invalid token")
+
+    if await session.get(RevokedToken, token_digest(token)) is not None:
+        raise HTTPException(401, "Token revoked")
 
     user = await session.get(User, user_id)
 

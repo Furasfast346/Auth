@@ -72,3 +72,9 @@ class Product(Base):
     name: Mapped[str]
     price: Mapped[int]
     in_stock: Mapped[bool] = mapped_column(default=True)
+
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    digest: Mapped[str] = mapped_column(primary_key=True)
+    expires_at: Mapped[int] = mapped_column(index=True)

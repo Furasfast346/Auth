@@ -1,16 +1,18 @@
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from app.schemas import UserRegister, UserLogin
-from app.dependencies import SessionDep
-from app.models import Role, User, UserRole
+from app.dependencies import SessionDep, get_current_user, security, token_digest
+from app.models import RevokedToken, Role, User, UserRole
 from passlib.context import CryptContext
 from app.config import settings
 import jwt
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 
 router = APIRouter()
@@ -19,7 +21,7 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 def access_token(user: User, role: str) -> str:
     expires = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    return jwt.encode({"sub": str(user.id), "email": user.email, "role": role, "exp": expires},
+    return jwt.encode({"sub": str(user.id), "email": user.email, "role": role, "exp": expires, "jti": uuid4().hex},
                       settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
@@ -76,5 +78,24 @@ async def login(data: UserLogin, session: SessionDep):
 
 
 @router.post('/logout')
-async def logout():
+async def logout(
+    session: SessionDep,
+    user: User = Depends(get_current_user),
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+):
+    # Authentication above already verifies the signature and expiry.
+    claims = jwt.decode(credentials.credentials, settings.SECRET_KEY,
+                        algorithms=[settings.ALGORITHM], options={"verify_exp": False})
+    digest = token_digest(credentials.credentials)
+    await session.execute(delete(RevokedToken).where(
+        RevokedToken.expires_at <= int(datetime.now(timezone.utc).timestamp())
+    ))
+    session.add(RevokedToken(digest=digest, expires_at=int(claims["exp"])))
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Concurrent logout of the same session may have inserted the digest first.
+        await session.rollback()
+        if await session.get(RevokedToken, digest) is None:
+            raise
     return {"message": "Logged out successfully"}
