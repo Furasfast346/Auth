@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from sqlalchemy import text
+from app.dependencies import SessionDep
 from app.routers import auth, users, admin, products
 from app.database import init_db
 import uvicorn
@@ -28,6 +30,12 @@ app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(admin.router)
 app.include_router(products.router, prefix="/products", tags=["products"])
+
+@app.get("/health", tags=["service"])
+async def health(session: SessionDep):
+    await session.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
 
 app.mount("/", StaticFiles(directory="static", html=True), name="static")
 
